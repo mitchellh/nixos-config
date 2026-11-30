@@ -52,7 +52,39 @@ in {
 
   environment.systemPackages = [
     (pkgs.writeShellScriptBin "ts-super" ''
-      exec ${pkgs.tailscale-unstable}/bin/tailscale --socket=${socket} "$@"
+      tailscale="${pkgs.tailscale-unstable}/bin/tailscale --socket=${socket}"
+
+      # `tailscale ssh` on macOS never routes through the daemon, because
+      # it expects the daemon to have a network interface. This one is in
+      # userspace mode and has none. So `ts-super ssh` does what
+      # `tailscale ssh` does on Linux: it connects through the daemon
+      # with `tailscale nc`, and trusts only the host keys the tailnet
+      # advertises for its devices.
+      if [ "''${1:-}" = ssh ] && [ $# -ge 2 ]; then
+        shift
+        target=$1
+        shift
+
+        known_hosts=${dir}/ssh_known_hosts
+        $tailscale status --json | ${pkgs.jq}/bin/jq -r '
+          .Peer[]
+          | (.DNSName | rtrimstr(".")) as $name
+          | ([$name, ($name | split(".")[0])] + .TailscaleIPs) as $names
+          | (.sshHostKeys // [])[]
+          | "\($names | join(",")) \(.)"
+        ' > "$known_hosts.tmp"
+        mv "$known_hosts.tmp" "$known_hosts"
+
+        exec /usr/bin/ssh \
+          -o "UserKnownHostsFile=$known_hosts" \
+          -o UpdateHostKeys=no \
+          -o StrictHostKeyChecking=yes \
+          -o CanonicalizeHostname=no \
+          -o "ProxyCommand=$tailscale nc %h %p" \
+          "$target" "$@"
+      fi
+
+      exec $tailscale "$@"
     '')
   ];
 }
