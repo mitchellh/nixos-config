@@ -1,6 +1,7 @@
 { config, lib, pkgs, ... }: {
   imports = [
     ./darwin-shared.nix
+    ./darwin-nushell.nix
   ];
 
   # Set in Sept 2024 as part of the macOS Sequoia release.
